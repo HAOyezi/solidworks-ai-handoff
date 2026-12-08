@@ -1,0 +1,280 @@
+{
+  "name": "solidworks-ai-handoff",
+  "version": "1.5.0",
+  "completion_policy": {
+    "workflow": ["contract SPEC.json", "model and save", "verify", "done"],
+    "operation_success_is_not_completion": true,
+    "ordinary_commands_completed": false,
+    "only_done_can_complete": true,
+    "state_file": ".swgate.json",
+    "cli_lock_file": ".swgate.lock",
+    "binding": ["process_id", "process_started", "document title", "document path", "document type"],
+    "invalidated_by": ["contract replacement", "modelling attempt", "rebuild", "save", "export", "failed completion"],
+    "done_requires": ["latest verify passed every check", "same document and configuration", "fresh native snapshot identical to verified snapshot including model update stamp", "all requirements still pass"],
+    "failure_exit_code": 2,
+    "scope": "Part documents only. This enforces the supplied checklist, not the completeness of the user's requirements. It is not a security boundary against direct COM calls or state/code tampering.",
+    "unsupported_required_measurements": "UNVERIFIED; completion refused",
+    "python_concurrency": "CLI and pen interfaces share the command lock. Do not run independent direct Python modelling sessions concurrently or change documents/configurations during an operation."
+  },
+  "contract_schema": {
+    "example": "examples/plate_contract.json",
+    "root_fields": ["description (optional string)", "requirements (nonempty array)"],
+    "requirement_fields": {
+      "id": "unique nonempty string",
+      "property": "dotted snapshot path, numeric list indexes allowed",
+      "expected": "finite number, boolean, string, or array of numbers/booleans",
+      "abs_tol": "optional finite nonnegative number, default 0; forbidden for strings",
+      "rel_tol": "optional finite nonnegative number, default 0; forbidden for strings"
+    },
+    "comparison": "abs(actual - expected) <= max(abs_tol, rel_tol * abs(expected)); unrounded values, strict boolean types, equal array lengths",
+    "mandatory_checks": ["rebuild_ok is true", "solid_count is a positive integer"],
+    "unknown_fields": "rejected",
+    "statuses": ["PASS", "FAIL", "UNVERIFIED"],
+    "warning": "Set expectations from the original requirements before modelling; do not relax them just to make a failing model pass."
+  },
+  "generated": "2026-12-08",
+  "units": "mm",
+  "entrypoints": {
+    "cli": "swctl.py",
+    "python": "swapi.py",
+    "selfcheck": "smoke.py",
+    "pen_ui": "pen_panel.py",
+    "pen_launcher": "start_pen_panel.cmd",
+    "pen_worker": "pen_worker.py --process-id HOST_PID",
+    "native_pen_addin": "addin/bin/SwPenAddin.1.2.7.dll",
+    "native_pen_manager": "addin/manage_addin.py build|install|uninstall"
+  },
+  "native_pen_integration": {
+    "title": "画笔推拉 · 精确距离",
+    "guid": "{6D2F9B4E-1A78-4C35-8E60-B7D4C9E2F5A3}",
+    "progid": "SwPen.Addin",
+    "host": "SolidWorks x64 task pane plus an owned, non-activating pen-near WinForms context bar; 100 ms observation tick, native selection events and view-click position tracking",
+    "runtime": "Local .NET Framework and the configured Python runtime; no network service",
+    "registration": "Administrator build/install script; only this add-in COM/discovery keys and current-user startup key. Hot swap uses a new versioned DLL filename and GUID per rebuild; previous own GUIDs are uninstalled first.",
+    "model_persistence": "MoveFace is a native feature saved with the SLDPRT. Other computers can read the model without this add-in; the custom task pane requires installation there.",
+    "interaction": "Shapr-style stage 1: select one planar solid face and a native DragArrowManipulator arrow plus live mm label appear near the pen. Drag the arrow and release to commit a new MoveFace (worker direct_create) with fresh measured displacement. Tap the value label to open the touch keypad: the first digit replaces the prefilled value, ± sets a negative sign, 退格 clears; 确定 re-edits the SAME feature (worker direct_apply) against its original plane. Tap empty view space to end the session and clear selection; tapping the bound face or arrow keeps it. The sidebar task pane remains a fallback with positive-magnitude edit preserving the current direction.",
+    "selection_safety": "Expected context binds document, configuration, model stamp and face persistent reference; the worker resolves the face by reference because SolidWorks clears the UI selection asynchronously after manipulator removal. View clicks are distinguished from programmatic clears; while the arrow is active SolidWorks keeps the face selected even on empty clicks, so tap-empty dismissal is decided by click position against the projected face box and arrow segment. Selection, model, document or configuration changes during a pending operation discard the result and the edit target.",
+    "bridge": "Private UTF-8 line-delimited JSON over a respawnable child-process stdin/stdout; asynchronous UI, host PID binding and existing command lock. The context bar passes the expected selection reference; numeric edit targets and pre-feature geometry stay inside the worker.",
+    "limitations": "Single solid planar face, normal offset only. Stage 2/3 (keypad arithmetic, Total mode, translucent preview, diameter editing, feature-tree re-edit) not implemented. No save/done commands are exposed by the worker. Original acceptance checks remain mandatory. Native Instant3D was toggled off in the live session by user authorization; SolidWorks persists that preference to the registry on exit.",
+    "fallback": "The internal task pane and external pen panel launcher remain available. Do not move the installed project folder while its COM registration points here."
+  },
+  "interpreter": "C:\\Users\\Administrator\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe",
+  "preconditions": [
+    "SolidWorks license service 'SolidWorks' is Running",
+    "TCP port 25734 is listening",
+    "process runs at High integrity (DSH permission danger-full-access)"
+  ],
+  "tools": [
+    {
+      "name": "status",
+      "kind": "read",
+      "cli": "swctl.py status",
+      "args": {},
+      "returns": {"solidworks_running": "bool", "revision": "str", "active": "str", "documents": "list"},
+      "notes": "Uses GetActiveObject, so it never launches SolidWorks.",
+      "verified": true
+    },
+    {
+      "name": "new_part",
+      "kind": "write",
+      "cli": "swctl.py new-part [--template PATH]",
+      "args": {"template": "str, optional"},
+      "returns": {"ok": "bool", "title": "str"},
+      "verified": true
+    },
+    {
+      "name": "open",
+      "kind": "write",
+      "cli": "swctl.py open <path>",
+      "args": {"path": "str"},
+      "returns": {"ok": "bool", "active": "str"},
+      "notes": "Internally GetOpenDocSpec + OpenDoc7; OpenDoc6 fails on by-ref out params.",
+      "verified": true
+    },
+    {
+      "name": "face_info",
+      "kind": "read",
+      "cli": "swctl.py face-info",
+      "requires": "one selected planar face on a solid in an idle standalone part",
+      "returns": {"ok": "bool", "completed": "false", "title": "str", "face_type": "plane", "normal": "array", "area_mm2": "float"},
+      "notes": "Rejects assemblies, active sketches, multiple selections, edges, curved faces and sheet bodies."
+    },
+    {
+      "name": "push_pull",
+      "kind": "write",
+      "cli": "swctl.py push-pull",
+      "requires": "one selected planar solid face; native Move Face command enabled",
+      "returns": {"ok": "bool", "completed": "false", "status": "EDITING", "command": "MoveFace"},
+      "notes": "Invalidates verification and launches native command 538. The user chooses Translate to drag native triad arrows, or Offset to enter a normal distance. Native green check commits; red cross cancels. Launch success is not geometric completion. Confirm then remeasure and verify the fixed contract. This is a native command launcher, not a replacement CAD viewport or a complete Shapr3D interaction clone."
+    },
+    {
+      "name": "read_face_move_distance",
+      "kind": "write",
+      "python": "SolidWorks.read_face_move_distance(session=None)",
+      "requires": "idle standalone part; final feature is a committed MoveFace on one solid planar face",
+      "returns": {"distance_mm": "float", "direction": "1|-1", "feature_name": "str", "face_reference": "bytes", "model_stamp": "int"},
+      "notes": "Panel-only in-memory edit target. Temporarily accesses pre-feature geometry and invalidates previous verification. Supports offset or blind free-triad translation parallel to the face normal. Rejects rotation, direction references, multiple faces and unsupported geometry. Session marker prevents a cancelled new operation from targeting a previous move. Does not access uncommitted preview controls."
+    },
+    {
+      "name": "set_face_move_distance",
+      "kind": "write",
+      "python": "SolidWorks.set_face_move_distance(target, distance_mm)",
+      "requires": "fresh read target; same document, configuration, feature and native model stamp; finite positive mm",
+      "returns": {"completed": "false", "target": "refreshed in-memory target", "snapshot": "fresh native geometry", "measured_distance_mm": "float"},
+      "notes": "Replaces total distance of the same MoveFace, never adds another feature. Preserves inward/outward direction. Offset uses its checked D1 driving dimension with an explicit bound configuration name; triad translation scales the signed vector. Rebuilds and checks actual signed plane displacement via persistent face reference, feature errors, solid count, feature list and parameter readback. Rejects failed verification without claiming completion; user can inspect or use native Undo. Does not relax the engineering contract, save, or authorize done."
+    },
+    {
+      "name": "sketch_begin",
+      "kind": "write",
+      "cli": "swctl.py sketch-begin --plane top|front|right",
+      "args": {"plane": "enum(top,front,right)"},
+      "returns": {"ok": "bool", "sketch_active": "bool"},
+      "verified": true
+    },
+    {
+      "name": "sketch_rect",
+      "kind": "write",
+      "cli": "swctl.py sketch-rect x1 y1 x2 y2",
+      "args": {"x1": "mm", "y1": "mm", "x2": "mm", "y2": "mm"},
+      "returns": {"ok": "bool", "width_mm": "float", "height_mm": "float"},
+      "verified": true
+    },
+    {
+      "name": "sketch_circle",
+      "kind": "write",
+      "cli": "swctl.py sketch-circle cx cy r",
+      "args": {"cx": "mm", "cy": "mm", "r": "mm"},
+      "returns": {"ok": "bool", "diameter_mm": "float"},
+      "verified": true
+    },
+    {
+      "name": "sketch_line",
+      "kind": "write",
+      "cli": "swctl.py sketch-line x1 y1 x2 y2",
+      "args": {"x1": "mm", "y1": "mm", "x2": "mm", "y2": "mm"},
+      "returns": {"ok": "bool"},
+      "verified": true
+    },
+    {
+      "name": "sketch_end",
+      "kind": "write",
+      "cli": "swctl.py sketch-end",
+      "returns": {"ok": "bool"},
+      "verified": true
+    },
+    {
+      "name": "extrude",
+      "kind": "write",
+      "cli": "swctl.py extrude <depth> [--reverse]",
+      "args": {"depth": "mm", "reverse": "bool, optional"},
+      "returns": {"volume_before_mm3": "float", "volume_after_mm3": "float", "added_mm3": "float"},
+      "notes": "FeatureExtrusion3 with 23 parameters. Reads volume before and after.",
+      "verified": true
+    },
+    {
+      "name": "cut",
+      "kind": "write",
+      "cli": "swctl.py cut [--depth D] [--flip] [--reverse]",
+      "args": {"depth": "positive finite mm, optional; omit for through-all", "flip": "bool, optional", "reverse": "bool, optional; reverses default cut direction"},
+      "returns": {"ok": "bool", "completed": "false", "removed_mm3": "float", "volume_after_mm3": "float"},
+      "notes": "FeatureManager.FeatureCut with 20 parameters. Direction depends on sketch normal and material location; default Dir=True works for the example plate. None features and unchanged volume are errors.",
+      "verified": true
+    },
+    {
+      "name": "measure",
+      "kind": "read",
+      "cli": "swctl.py measure",
+      "returns": {"completed": "false", "model_stamp": "int", "configuration": "str", "rebuild_ok": "bool", "volume_mm3": "float", "area_mm2": "float", "mass_kg": "float", "solid_count": "int", "bbox_mm": "object with dx/dy/dz/min/max", "features": "list", "cylindrical_face_count": "int", "cylindrical_faces": "list with diameter_mm/axis/start_mm/end_mm/length_mm/full_circle/surface_sense"},
+      "notes": "Fresh native part measurement with exact body extrema; no completion permission. Cylindrical faces are not a universal hole classifier. full_circle is true only for a full-turn face bounded by two complete circular rims at its axial ends; unsupported trims yield null (UNVERIFIED when required). Mass requires valid assigned material.",
+      "verified": true
+    },
+    {
+      "name": "contract",
+      "kind": "write",
+      "cli": "swctl.py contract <spec.json>",
+      "args": {"spec": "path to fixed acceptance contract JSON"},
+      "requires": "active part document",
+      "returns": {"ok": "bool", "completed": "false", "status": "CONTRACT_BOUND", "document": "object", "spec": "normalized contract", "contract_sha256": "str"},
+      "notes": "Bind original requirements before modelling. Every replacement invalidates previous verification."
+    },
+    {
+      "name": "verify",
+      "kind": "write",
+      "cli": "swctl.py verify",
+      "requires": "matching active part with a bound contract; no active sketch",
+      "returns": {"ok": "bool", "completed": "false", "status": "VERIFIED|FAILED|UNVERIFIED", "checks": "list of expected/actual/status evidence", "contract_sha256": "str"},
+      "notes": "Remeasure and evaluate all requirements without rounding; persist evidence. Any failed or unsupported requirement prevents completion."
+    },
+    {
+      "name": "done",
+      "kind": "write",
+      "cli": "swctl.py done",
+      "requires": "successful verify with no intervening changes",
+      "returns": {"ok": "bool", "completed": "bool", "status": "COMPLETED on success", "checks": "list", "contract_sha256": "str"},
+      "notes": "Only this command may return completed=true. Fresh native snapshot must match verified evidence, including model stamp; failure revokes old verification and exits nonzero."
+    },
+    {
+      "name": "save",
+      "kind": "write",
+      "cli": "swctl.py save <path.sldprt>",
+      "returns": {"ok": "bool", "save_code": "int"},
+      "notes": "SaveAs3 returns 0 on success. Draft saving is allowed; save invalidates verification and preserves a matching contract under the new document identity.",
+      "verified": true
+    },
+    {
+      "name": "export",
+      "kind": "write",
+      "cli": "swctl.py export <path.step|.stl|.dxf>",
+      "returns": {"ok": "bool", "exists": "bool"},
+      "verified": true
+    },
+    {
+      "name": "shot",
+      "kind": "read",
+      "cli": "swctl.py shot <path.png> [--width W] [--height H]",
+      "returns": {"ok": "bool", "path": "str"},
+      "notes": "IModelDoc2.SaveBMP(path,width,height) then converted to PNG. No screen scraping, no focus stealing.",
+      "verified": true
+    },
+    {
+      "name": "view",
+      "kind": "write",
+      "cli": "swctl.py view iso|front|top|right",
+      "verified": true
+    },
+    {
+      "name": "asm_info",
+      "kind": "read",
+      "cli": "swctl.py asm-info",
+      "requires": "active document is .SLDASM",
+      "returns": {"instances": "int", "unique_parts": "int", "parts": "dict", "mate_count": "int", "mass_kg": "float", "bbox": "object"},
+      "notes": "GetMates() returned 0 on the reference assembly; treat mate_count 0 as unverified, not as 'no mates'.",
+      "verified": true
+    },
+    {
+      "name": "quit",
+      "kind": "write",
+      "cli": "swctl.py quit",
+      "notes": "Calls ISldWorks.ExitApp(). Use this instead of taskkill.",
+      "verified": true
+    }
+  ],
+  "signatures": {
+    "FeatureExtrusion3": {"params": 23, "hint": "Sd,Flip,Dir,T1,T2,D1,D2,Dchk1,Dchk2,Ddir1,Ddir2,Dang1,Dang2,OffsetReverse1,OffsetReverse2,TranslateSurface1,TranslateSurface2,Merge,UseFeatScope,UseAutoSelect,T0,StartOffset,FlipStartOffset"},
+    "FeatureCut": {"params": 20, "hint": "Sd,Flip,Dir,T1,T2,D1,D2,Dchk1,Dchk2,Ddir1,Ddir2,Dang1,Dang2,OffsetReverse1,OffsetReverse2,TranslateSurface1,TranslateSurface2,NormalCut,UseFeatScope,UseAutoSelect", "critical": "Dir is geometry-dependent; validate the returned feature and removed volume"},
+    "SaveAs3": {"params": 3, "hint": "NewName,SaveAsVersion,Options; returns 0 on success"},
+    "SaveBMP": {"params": 3, "hint": "FileName,Width,Height"},
+    "GetPartBox": {"params": 1, "hint": "NoConversion=True returns metres"},
+    "GetBox": {"params": 1, "hint": "IAssemblyDoc; returns 6 doubles in metres"},
+    "GetComponents": {"params": 1, "hint": "TopLevelOnly flag; pass False"},
+    "SelectByID2": {"params": 9, "hint": "Callout=None causes type mismatch; prefer IFeature.Select2"},
+    "InsertSketch": {"params": 1, "hint": "True toggles in/out"},
+    "OpenDoc7": {"params": 1, "hint": "Takes a DocumentSpecification from GetOpenDocSpec(path)"}
+  },
+  "known_gaps": [
+    "fillet, chamfer, shell, hole wizard, patterns",
+    "assemblies: inserting components and mates",
+    "drawings: views, dimensions, BOM",
+    "mate enumeration on the reference assembly returned 0"
+  ]
+}

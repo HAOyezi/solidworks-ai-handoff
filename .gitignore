@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+out/
+addin/bin/
+.swgate.json
+.swgate.lock
+environment.json
+HANDOFF.md
+README_FIRST.md

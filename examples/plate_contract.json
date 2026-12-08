@@ -1,0 +1,20 @@
+{
+  "description": "40 x 20 x 8 mm plate on the top plane, one central diameter-6 cylindrical opening spanning y=0..8 mm",
+  "requirements": [
+    {"id": "solid", "property": "solid_count", "expected": 1},
+    {"id": "width", "property": "bbox_mm.dx", "expected": 40, "abs_tol": 0.001},
+    {"id": "thickness", "property": "bbox_mm.dy", "expected": 8, "abs_tol": 0.001},
+    {"id": "length", "property": "bbox_mm.dz", "expected": 20, "abs_tol": 0.001},
+    {"id": "minimum", "property": "bbox_mm.min", "expected": [-20, 0, -10], "abs_tol": 0.001},
+    {"id": "maximum", "property": "bbox_mm.max", "expected": [20, 8, 10], "abs_tol": 0.001},
+    {"id": "volume", "property": "volume_mm3", "expected": 6173.805328941535, "abs_tol": 0.001},
+    {"id": "cylinder-count", "property": "cylindrical_face_count", "expected": 1},
+    {"id": "bore-diameter", "property": "cylindrical_faces.0.diameter_mm", "expected": 6, "abs_tol": 0.001},
+    {"id": "bore-axis", "property": "cylindrical_faces.0.axis", "expected": [0, 1, 0], "abs_tol": 0.000001},
+    {"id": "bore-start", "property": "cylindrical_faces.0.start_mm", "expected": [0, 0, 0], "abs_tol": 0.001},
+    {"id": "bore-end", "property": "cylindrical_faces.0.end_mm", "expected": [0, 8, 0], "abs_tol": 0.001},
+    {"id": "bore-length", "property": "cylindrical_faces.0.length_mm", "expected": 8, "abs_tol": 0.001},
+    {"id": "bore-full-circle", "property": "cylindrical_faces.0.full_circle", "expected": true},
+    {"id": "bore-surface-sense", "property": "cylindrical_faces.0.surface_sense", "expected": true}
+  ]
+}
